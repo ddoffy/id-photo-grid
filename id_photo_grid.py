@@ -4,12 +4,17 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
+import io
 import re
 from pathlib import Path
+from typing import BinaryIO
+
 from PIL import Image, ImageDraw, ImageOps
 
 MM_PER_INCH = 25.4
 CM_PER_INCH = 2.54
+MAX_CANVAS_PIXELS = 150_000_000
 
 PAPER_PRESETS: dict[str, tuple[float, float, str]] = {
     "4x6in": (4.0, 6.0, "in"),
@@ -17,6 +22,33 @@ PAPER_PRESETS: dict[str, tuple[float, float, str]] = {
     "a4": (21.0, 29.7, "cm"),
     "a5": (14.8, 21.0, "cm"),
 }
+
+PHOTO_PRESETS: dict[str, tuple[float, float, str]] = {
+    "4x6cm": (4.0, 6.0, "cm"),
+    "3x4cm": (3.0, 4.0, "cm"),
+    "3.5x4.5cm": (3.5, 4.5, "cm"),
+    "2x2in": (2.0, 2.0, "in"),
+}
+
+
+@dataclass(frozen=True)
+class GridLayout:
+    sheet_width_px: int
+    sheet_height_px: int
+    photo_width_px: int
+    photo_height_px: int
+    gap_px: int
+    min_margin_px: int
+    cols: int
+    rows: int
+    total_photos: int
+    dpi: int
+
+
+@dataclass(frozen=True)
+class GridResult:
+    image: Image.Image
+    layout: GridLayout
 
 
 def parse_dimension_pair(raw: str) -> tuple[float, float, str]:
@@ -27,7 +59,7 @@ def parse_dimension_pair(raw: str) -> tuple[float, float, str]:
 
     match = re.fullmatch(r"(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)(cm|in|mm)?", key)
     if not match:
-        raise argparse.ArgumentTypeError(
+        raise ValueError(
             f"Invalid size '{raw}'. Use '<w>x<h><cm|in|mm>' (e.g. 4x6cm, 4x6in) or preset ({', '.join(PAPER_PRESETS)})."
         )
 
@@ -35,7 +67,7 @@ def parse_dimension_pair(raw: str) -> tuple[float, float, str]:
     h_val = float(match.group(2))
     unit = match.group(3) or "cm"
     if w_val <= 0 or h_val <= 0:
-        raise argparse.ArgumentTypeError("Dimensions must be positive.")
+        raise ValueError("Dimensions must be positive.")
 
     if unit == "mm":
         return w_val / 10.0, h_val / 10.0, "cm"
@@ -65,15 +97,21 @@ def center_crop_to_aspect(img: Image.Image, target_w: int, target_h: int) -> Ima
     return img.crop((0, top, src_w, top + new_h))
 
 
-def build_grid(
-    input_path: Path,
+def compute_grid_layout(
     sheet_raw: str,
     photo_raw: str,
     dpi: int,
-    gap_mm: float,
-    margin_min_mm: float,
-    draw_guides: bool,
-) -> Image.Image:
+    gap_mm: float = 1.7,
+    margin_min_mm: float = 3.0,
+) -> GridLayout:
+    """Validate dimensions and compute grid layout counts and pixel geometry."""
+    if dpi <= 0:
+        raise ValueError("DPI must be positive.")
+    if gap_mm < 0:
+        raise ValueError("Gap must be non-negative.")
+    if margin_min_mm < 0:
+        raise ValueError("Minimum margin must be non-negative.")
+
     sheet_w_val, sheet_h_val, sheet_unit = parse_dimension_pair(sheet_raw)
     photo_w_val, photo_h_val, photo_unit = parse_dimension_pair(photo_raw)
 
@@ -81,6 +119,9 @@ def build_grid(
     sheet_h = to_pixels(sheet_h_val, sheet_unit, dpi)
     photo_w = to_pixels(photo_w_val, photo_unit, dpi)
     photo_h = to_pixels(photo_h_val, photo_unit, dpi)
+
+    if sheet_w * sheet_h > MAX_CANVAS_PIXELS:
+        raise ValueError("Requested sheet dimensions and DPI exceed maximum allowed canvas size.")
 
     gap_px = max(0, int(round((gap_mm / MM_PER_INCH) * dpi)))
     min_margin_px = max(0, int(round((margin_min_mm / MM_PER_INCH) * dpi)))
@@ -93,8 +134,51 @@ def build_grid(
     cols = max(1, (avail_w + gap_px) // (photo_w + gap_px))
     rows = max(1, (avail_h + gap_px) // (photo_h + gap_px))
 
-    with Image.open(input_path) as raw_img:
-        oriented = ImageOps.exif_transpose(raw_img).convert("RGB")
+    return GridLayout(
+        sheet_width_px=sheet_w,
+        sheet_height_px=sheet_h,
+        photo_width_px=photo_w,
+        photo_height_px=photo_h,
+        gap_px=gap_px,
+        min_margin_px=min_margin_px,
+        cols=cols,
+        rows=rows,
+        total_photos=cols * rows,
+        dpi=dpi,
+    )
+
+
+def generate_grid(
+    source: Path | BinaryIO | Image.Image,
+    sheet_raw: str = "4x6in",
+    photo_raw: str = "4x6cm",
+    dpi: int = 600,
+    gap_mm: float = 1.7,
+    margin_min_mm: float = 3.0,
+    draw_guides: bool = True,
+) -> GridResult:
+    """Render an ID photo grid onto a white print sheet canvas."""
+    layout = compute_grid_layout(
+        sheet_raw=sheet_raw,
+        photo_raw=photo_raw,
+        dpi=dpi,
+        gap_mm=gap_mm,
+        margin_min_mm=margin_min_mm,
+    )
+
+    if isinstance(source, Image.Image):
+        oriented = ImageOps.exif_transpose(source).convert("RGB")
+    else:
+        with Image.open(source) as raw_img:
+            oriented = ImageOps.exif_transpose(raw_img).convert("RGB")
+
+    sheet_w = layout.sheet_width_px
+    sheet_h = layout.sheet_height_px
+    photo_w = layout.photo_width_px
+    photo_h = layout.photo_height_px
+    gap_px = layout.gap_px
+    cols = layout.cols
+    rows = layout.rows
 
     cropped = center_crop_to_aspect(oriented, photo_w, photo_h)
     photo_resized = cropped.resize((photo_w, photo_h), Image.Resampling.LANCZOS)
@@ -142,7 +226,63 @@ def build_grid(
                     width=2,
                 )
 
-    return canvas
+    return GridResult(image=canvas, layout=layout)
+
+
+def build_grid(
+    input_path: Path,
+    sheet_raw: str,
+    photo_raw: str,
+    dpi: int,
+    gap_mm: float,
+    margin_min_mm: float,
+    draw_guides: bool,
+) -> Image.Image:
+    """Backwards-compatible wrapper returning the rendered grid image."""
+    return generate_grid(
+        source=input_path,
+        sheet_raw=sheet_raw,
+        photo_raw=photo_raw,
+        dpi=dpi,
+        gap_mm=gap_mm,
+        margin_min_mm=margin_min_mm,
+        draw_guides=draw_guides,
+    ).image
+
+
+def encode_image(
+    canvas: Image.Image,
+    fmt: str,
+    dpi: int,
+    quality: int = 100,
+    no_subsampling: bool = False,
+    png_compress: int = 6,
+) -> tuple[bytes, str, str]:
+    """Encode the rendered grid image to PNG or JPEG bytes."""
+    normalized = fmt.strip().lower().lstrip(".")
+    buf = io.BytesIO()
+
+    if normalized == "png":
+        canvas.save(
+            buf,
+            format="PNG",
+            dpi=(dpi, dpi),
+            compress_level=max(0, min(9, png_compress)),
+        )
+        return buf.getvalue(), "image/png", "png"
+
+    if normalized in {"jpg", "jpeg"}:
+        subsampling = 0 if no_subsampling else "4:2:0"
+        canvas.save(
+            buf,
+            format="JPEG",
+            dpi=(dpi, dpi),
+            quality=max(1, min(100, quality)),
+            subsampling=subsampling,
+        )
+        return buf.getvalue(), "image/jpeg", "jpg"
+
+    raise ValueError(f"Unsupported output format '{fmt}'. Use jpg, jpeg, or png.")
 
 
 def main() -> None:
@@ -160,8 +300,8 @@ def main() -> None:
     parser.add_argument("--no-guides", action="store_true", help="Disable cut borders and crop marks")
 
     args = parser.parse_args()
-    canvas = build_grid(
-        input_path=args.input_image,
+    result = generate_grid(
+        source=args.input_image,
         sheet_raw=args.sheet,
         photo_raw=args.photo,
         dpi=args.dpi,
@@ -171,27 +311,21 @@ def main() -> None:
     )
 
     ext = args.output.suffix.lower()
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-
-    if ext == ".png":
-        canvas.save(
-            args.output,
-            format="PNG",
-            dpi=(args.dpi, args.dpi),
-            compress_level=max(0, min(9, args.png_compress)),
-        )
-    elif ext in {".jpg", ".jpeg"}:
-        subsampling = 0 if args.no_subsampling else "4:2:0"
-        canvas.save(
-            args.output,
-            format="JPEG",
-            dpi=(args.dpi, args.dpi),
-            quality=max(1, min(100, args.quality)),
-            subsampling=subsampling,
-        )
-    else:
+    if ext not in {".png", ".jpg", ".jpeg"}:
         raise ValueError(f"Unsupported output extension '{ext}'. Use .jpg, .jpeg, or .png.")
 
+    data, _, _ = encode_image(
+        canvas=result.image,
+        fmt=ext,
+        dpi=args.dpi,
+        quality=args.quality,
+        no_subsampling=args.no_subsampling,
+        png_compress=args.png_compress,
+    )
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_bytes(data)
+
+    canvas = result.image
     print(f"Saved {args.output} ({canvas.size[0]}x{canvas.size[1]} px @ {args.dpi} DPI)")
 
 

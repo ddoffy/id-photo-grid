@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ID Photo Grid — Print Sheet Generator</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">⊞</span>
+        <div>
+          <h1>ID Photo Grid</h1>
+          <p class="tagline">Print-ready passport &amp; ID photo sheet generator</p>
+        </div>
+      </div>
+      <nav class="topbar-actions">
+        <a href="/docs" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">API Docs</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="panel controls-panel" aria-label="Grid Configuration">
+      <div class="section-block">
+        <h2 class="section-title">1. Portrait Photo</h2>
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Upload portrait image">
+          <input type="file" id="fileInput" accept="image/*" hidden />
+          <div class="dropzone-prompt" id="dropzonePrompt">
+            <div class="dropzone-icon" aria-hidden="true">📷</div>
+            <p class="dropzone-main">Drop portrait here, click to browse, or paste (Ctrl+V)</p>
+            <p class="dropzone-sub">JPEG, PNG, WebP · Auto EXIF orientation &amp; center crop</p>
+          </div>
+          <div class="source-info hidden" id="sourceInfo">
+            <img id="sourceThumb" class="source-thumb" alt="Uploaded source preview" />
+            <div class="source-meta">
+              <div id="sourceName" class="source-name">photo.jpg</div>
+              <div id="sourceDims" class="source-dims">—</div>
+            </div>
+            <button type="button" id="clearFileBtn" class="btn btn-ghost btn-xs">Clear</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-block">
+        <h2 class="section-title">2. Portrait Standard &amp; Framing</h2>
+        <div class="field">
+          <label for="standardSelect">Compliance Standard</label>
+          <select id="standardSelect">
+            <option value="passport_icao" selected>Passport / ID (70–75%)</option>
+            <option value="vn_4x6">ID 4×6 / 3×4 cm (70–75%)</option>
+            <option value="us_passport">US Passport 2×2 in (50–69%)</option>
+            <option value="profile">Profile / Avatar (50–60%)</option>
+            <option value="custom">Custom Framing</option>
+            <option value="none">Original (Center Crop Only)</option>
+          </select>
+        </div>
+
+        <div id="framingControls" class="framing-controls">
+          <div class="field">
+            <div class="field-row">
+              <label for="headRatioRange">Face / Head Height</label>
+              <span id="headRatioVal" class="val-badge">72.5%</span>
+            </div>
+            <input type="range" id="headRatioRange" min="40" max="82" step="0.5" value="72.5" />
+            <div id="headRatioRangeHint" class="field-hint">Recommended band: 70–75% of photo height</div>
+          </div>
+
+          <div class="field">
+            <div class="field-row">
+              <label for="zoomRange">Frame Zoom</label>
+              <span id="zoomVal" class="val-badge">100%</span>
+            </div>
+            <input type="range" id="zoomRange" min="50" max="250" step="1" value="100" />
+          </div>
+
+          <div class="field">
+            <div class="field-row">
+              <label for="rotationRange">Straighten Tilt</label>
+              <span id="rotationVal" class="val-badge">0.0°</span>
+            </div>
+            <input type="range" id="rotationRange" min="-20" max="20" step="0.5" value="0" />
+          </div>
+
+          <div class="field">
+            <div class="field-row">
+              <label>Edge / Padding Fill</label>
+              <div class="color-swatches" id="padColorBtns" role="group" aria-label="Edge padding fill color">
+                <button type="button" class="swatch-btn active" data-color="auto" title="Auto-match photo border">Auto</button>
+                <button type="button" class="swatch-btn swatch-dot" data-color="#ffffff" style="background:#ffffff" title="White (#ffffff)" aria-label="White"></button>
+                <button type="button" class="swatch-btn swatch-dot" data-color="#f1f5f9" style="background:#f1f5f9" title="Light Gray (#f1f5f9)" aria-label="Light Gray"></button>
+                <button type="button" class="swatch-btn swatch-dot" data-color="#d9ecff" style="background:#d9ecff" title="Light Blue (#d9ecff)" aria-label="Light Blue"></button>
+                <input type="color" id="padColorPicker" class="color-picker" value="#ffffff" title="Custom fill color" aria-label="Custom edge fill color" />
+              </div>
+            </div>
+          </div>
+
+          <div class="framing-actions">
+            <button type="button" id="autoAlignBtn" class="btn btn-ghost btn-xs" disabled>Auto-Align Face</button>
+            <button type="button" id="resetFramingBtn" class="btn btn-ghost btn-xs" disabled>Reset</button>
+          </div>
+
+          <div id="complianceBadges" class="compliance-badges"></div>
+          <div id="framingWarnings" class="framing-warnings hidden" role="status"></div>
+        </div>
+      </div>
+
+      <div class="section-block">
+        <div class="field-row">
+          <h2 class="section-title">3. AI Studio (Background &amp; Clothes)</h2>
+          <span id="aiEditStatus" class="ai-status-pill hidden">AI Studio Active</span>
+        </div>
+        <div class="ai-studio-box">
+          <div class="field">
+            <div class="field-row">
+              <label>Replace Background</label>
+              <div class="color-swatches" id="aiBgBtns" role="group" aria-label="AI background replacement">
+                <button type="button" class="swatch-btn active" data-bg="keep" title="Keep original background">Keep</button>
+                <button type="button" class="swatch-btn swatch-dot" data-bg="white" data-color="#ffffff" style="background:#ffffff" title="Pure White (#ffffff)" aria-label="Pure White"></button>
+                <button type="button" class="swatch-btn swatch-dot" data-bg="id_blue" data-color="#2e86de" style="background:#2e86de" title="ID Blue (#2e86de)" aria-label="ID Blue"></button>
+                <button type="button" class="swatch-btn swatch-dot" data-bg="light_blue" data-color="#d9ecff" style="background:#d9ecff" title="Light Blue (#d9ecff)" aria-label="Light Blue"></button>
+                <button type="button" class="swatch-btn swatch-dot" data-bg="light_gray" data-color="#e5e7eb" style="background:#e5e7eb" title="Light Gray (#e5e7eb)" aria-label="Light Gray"></button>
+                <button type="button" class="swatch-btn swatch-dot" data-bg="red" data-color="#c62828" style="background:#c62828" title="Visa Red (#c62828)" aria-label="Visa Red"></button>
+                <input type="color" id="aiBgColorPicker" class="color-picker" value="#ffffff" title="Custom background color" aria-label="Custom background color" />
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="clothingSelect">Clothes / Attire</label>
+            <select id="clothingSelect">
+              <option value="keep" selected>Keep Original Clothes</option>
+              <option value="white_shirt">White Collared Shirt</option>
+              <option value="light_blue_shirt">Light Blue Dress Shirt</option>
+              <option value="dark_suit_white_shirt">Dark Suit &amp; White Shirt</option>
+              <option value="dark_suit_tie">Dark Suit, White Shirt &amp; Tie</option>
+              <option value="smart_blazer">Smart Casual Blazer</option>
+              <option value="custom">Custom Outfit…</option>
+            </select>
+            <input
+              type="text"
+              id="clothingPromptInput"
+              class="custom-input"
+              placeholder="Optional: e.g. crisp white collared shirt, navy blazer…"
+              aria-label="Clothes change description"
+            />
+          </div>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="studioLightingCheck" checked />
+            <span>Even studio lighting &amp; reduce harsh shadows</span>
+          </label>
+
+          <div class="framing-actions">
+            <button type="button" id="applyAiEditBtn" class="btn btn-accent-soft btn-xs" disabled>
+              Apply AI Studio Edit
+            </button>
+            <button type="button" id="revertAiEditBtn" class="btn btn-ghost btn-xs hidden">
+              Revert to Original
+            </button>
+          </div>
+          <p class="compliance-note">
+            Tip: Some strict government passport offices prohibit AI-altered backgrounds or clothing.
+          </p>
+        </div>
+      </div>
+
+      <details class="section-block advanced-details" id="toneDetails">
+        <summary>Color &amp; Lighting (AI Assisted)</summary>
+        <div class="advanced-body">
+          <div id="lightingNote" class="lighting-note hidden" role="status"></div>
+          <div class="framing-actions">
+            <button type="button" id="applyAiToneBtn" class="btn btn-accent-soft btn-xs" disabled>
+              Apply AI Suggestions
+            </button>
+            <button type="button" id="resetToneBtn" class="btn btn-ghost btn-xs" disabled>
+              Reset
+            </button>
+          </div>
+
+          <div class="tone-grid">
+            <div class="field">
+              <div class="field-row">
+                <label for="brightnessRange">Brightness</label>
+                <span id="brightnessVal" class="val-badge">1.00</span>
+              </div>
+              <input type="range" id="brightnessRange" min="0.50" max="1.60" step="0.02" value="1.00" />
+            </div>
+            <div class="field">
+              <div class="field-row">
+                <label for="contrastRange">Contrast</label>
+                <span id="contrastVal" class="val-badge">1.00</span>
+              </div>
+              <input type="range" id="contrastRange" min="0.50" max="1.60" step="0.02" value="1.00" />
+            </div>
+            <div class="field">
+              <div class="field-row">
+                <label for="shadowLiftRange">Shadow Lift</label>
+                <span id="shadowLiftVal" class="val-badge">1.00</span>
+              </div>
+              <input type="range" id="shadowLiftRange" min="0.70" max="1.40" step="0.02" value="1.00" />
+            </div>
+            <div class="field">
+              <div class="field-row">
+                <label for="warmthRange">Warmth</label>
+                <span id="warmthVal" class="val-badge">0</span>
+              </div>
+              <input type="range" id="warmthRange" min="-30" max="30" step="1" value="0" />
+            </div>
+            <div class="field">
+              <div class="field-row">
+                <label for="saturationRange">Saturation</label>
+                <span id="saturationVal" class="val-badge">1.00</span>
+              </div>
+              <input type="range" id="saturationRange" min="0.50" max="1.60" step="0.02" value="1.00" />
+            </div>
+            <div class="field">
+              <div class="field-row">
+                <label for="sharpnessRange">Sharpness</label>
+                <span id="sharpnessVal" class="val-badge">1.00</span>
+              </div>
+              <input type="range" id="sharpnessRange" min="0.50" max="2.00" step="0.05" value="1.00" />
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <div class="section-block">
+        <h2 class="section-title">4. Quick Print Presets</h2>
+        <div id="quickPresets" class="preset-chips">
+          <button type="button" class="chip active" data-sheet="4x6in" data-photo="4x6cm">4×6 cm · 4×6 in</button>
+          <button type="button" class="chip" data-sheet="5x7in" data-photo="3x4cm">3×4 cm · 5×7 in</button>
+          <button type="button" class="chip" data-sheet="4x6in" data-photo="3.5x4.5cm">3.5×4.5 cm · 4×6 in</button>
+          <button type="button" class="chip" data-sheet="4x6in" data-photo="2x2in">2×2 in · 4×6 in</button>
+          <button type="button" class="chip" data-sheet="a4" data-photo="4x6cm">4×6 cm · A4</button>
+        </div>
+      </div>
+
+      <div class="section-block form-grid">
+        <div class="field">
+          <label for="sheetSelect">Sheet Size</label>
+          <select id="sheetSelect">
+            <option value="4x6in" selected>4×6 in (10×15 cm)</option>
+            <option value="5x7in">5×7 in</option>
+            <option value="a4">A4 (21×29.7 cm)</option>
+            <option value="a5">A5 (14.8×21 cm)</option>
+            <option value="custom">Custom…</option>
+          </select>
+          <input
+            type="text"
+            id="sheetCustom"
+            class="custom-input hidden"
+            value="10x15cm"
+            placeholder="e.g. 10x15cm or 8x10in"
+            aria-label="Custom sheet size"
+          />
+        </div>
+
+        <div class="field">
+          <label for="photoSelect">Photo Size</label>
+          <select id="photoSelect">
+            <option value="4x6cm" selected>4×6 cm</option>
+            <option value="3x4cm">3×4 cm</option>
+            <option value="3.5x4.5cm">3.5×4.5 cm (Passport)</option>
+            <option value="2x2in">2×2 in (US Visa)</option>
+            <option value="custom">Custom…</option>
+          </select>
+          <input
+            type="text"
+            id="photoCustom"
+            class="custom-input hidden"
+            value="4x6cm"
+            placeholder="e.g. 3.5x4.5cm or 35x45mm"
+            aria-label="Custom photo size"
+          />
+        </div>
+      </div>
+
+      <div class="section-block">
+        <div class="field">
+          <div class="field-row">
+            <label for="dpiInput">Print Resolution (DPI)</label>
+            <div class="dpi-pills" role="group" aria-label="DPI presets">
+              <button type="button" class="pill" data-dpi="300">300</button>
+              <button type="button" class="pill active" data-dpi="600">600</button>
+              <button type="button" class="pill" data-dpi="1200">1200</button>
+            </div>
+          </div>
+          <input type="number" id="dpiInput" min="72" max="1200" step="1" value="600" />
+        </div>
+      </div>
+
+      <div class="section-block">
+        <div class="field">
+          <label>Output Format</label>
+          <div class="segmented" role="group" aria-label="Output format">
+            <button type="button" class="seg-btn active" data-format="jpg">JPEG</button>
+            <button type="button" class="seg-btn" data-format="png">PNG (Lossless)</button>
+          </div>
+        </div>
+
+        <div id="jpgOptions" class="format-options">
+          <div class="field">
+            <div class="field-row">
+              <label for="qualityRange">JPEG Quality</label>
+              <span id="qualityVal" class="val-badge">100</span>
+            </div>
+            <input type="range" id="qualityRange" min="1" max="100" value="100" />
+          </div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="noSubsamplingCheck" checked />
+            <span>Chroma 4:4:4 (<code>--no-subsampling</code>, sharper edges)</span>
+          </label>
+        </div>
+
+        <div id="pngOptions" class="format-options hidden">
+          <div class="field">
+            <div class="field-row">
+              <label for="pngCompressRange">PNG Compression</label>
+              <span id="pngCompressVal" class="val-badge">6</span>
+            </div>
+            <input type="range" id="pngCompressRange" min="0" max="9" value="6" />
+          </div>
+        </div>
+      </div>
+
+      <details class="section-block advanced-details">
+        <summary>Spacing &amp; Cut Guides</summary>
+        <div class="advanced-body">
+          <div class="form-grid">
+            <div class="field">
+              <label for="gapInput">Photo Gap (mm)</label>
+              <input type="number" id="gapInput" min="0" max="50" step="0.1" value="1.7" />
+            </div>
+            <div class="field">
+              <label for="marginInput">Min Margin (mm)</label>
+              <input type="number" id="marginInput" min="0" max="100" step="0.5" value="3.0" />
+            </div>
+          </div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="guidesCheck" checked />
+            <span>Show thin cut borders &amp; crop marks</span>
+          </label>
+        </div>
+      </details>
+
+      <div class="actions-bar">
+        <label class="checkbox-row">
+          <input type="checkbox" id="autoPreviewCheck" checked />
+          <span>Auto-preview on change</span>
+        </label>
+        <button type="button" id="generateBtn" class="btn btn-primary btn-block" disabled>
+          Generate Grid
+        </button>
+      </div>
+    </section>
+
+    <section class="panel preview-panel" aria-label="Preview and Download">
+      <div id="errorBanner" class="error-banner hidden" role="alert"></div>
+
+      <div id="statsBar" class="stats-bar">
+        <div class="stat">
+          <span class="stat-label">Grid Layout</span>
+          <span class="stat-value" id="statGrid">—</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Sheet Size</span>
+          <span class="stat-value" id="statSheet">—</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Single Photo</span>
+          <span class="stat-value" id="statPhoto">—</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">File Size</span>
+          <span class="stat-value" id="statBytes">—</span>
+        </div>
+      </div>
+
+      <div class="preview-tabs" role="tablist" aria-label="Preview view mode">
+        <button type="button" class="tab-btn" id="tabAdjustBtn" data-view="adjust" role="tab" aria-selected="false">
+          Adjust Portrait
+        </button>
+        <button type="button" class="tab-btn active" id="tabGridBtn" data-view="grid" role="tab" aria-selected="true">
+          Print Sheet Grid
+        </button>
+      </div>
+
+      <div id="previewStage" class="preview-stage">
+        <div id="emptyState" class="empty-state">
+          <div class="empty-icon" aria-hidden="true">🖼️</div>
+          <h3>Ready to arrange your print grid</h3>
+          <p>Upload or paste a portrait photo on the left to auto-frame and preview the full-resolution print sheet.</p>
+        </div>
+
+        <div id="loadingOverlay" class="loading-overlay hidden" aria-live="polite">
+          <div class="spinner" aria-hidden="true"></div>
+          <span id="loadingText">Rendering print grid…</span>
+        </div>
+
+        <div id="adjustStage" class="adjust-stage hidden">
+          <div class="adjust-canvas-wrap">
+            <canvas id="adjustCanvas" width="360" height="480" aria-label="Interactive portrait framing canvas"></canvas>
+          </div>
+          <div class="adjust-toolbar">
+            <label class="checkbox-row">
+              <input type="checkbox" id="guidesOverlayCheck" checked />
+              <span>Show biometric guides (crown / eye line / chin)</span>
+            </label>
+            <span class="adjust-hint">Drag to position · Scroll to zoom</span>
+          </div>
+        </div>
+
+        <div id="sheetFrame" class="sheet-frame hidden">
+          <img id="previewImage" alt="Generated ID photo grid preview" />
+        </div>
+      </div>
+
+      <div class="preview-footer">
+        <div class="preview-footer-left">
+          <button type="button" id="zoomToggleBtn" class="btn btn-ghost btn-sm" disabled>
+            Actual Size
+          </button>
+          <a id="openTabLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm disabled-link" aria-disabled="true">
+            Open Full Image
+          </a>
+        </div>
+        <div class="preview-footer-right">
+          <button type="button" id="downloadSingleBtn" class="btn btn-ghost btn-sm" disabled>
+            Download Single Photo
+          </button>
+          <a id="downloadBtn" href="#" download class="btn btn-primary disabled-link" aria-disabled="true">
+            Download Grid
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

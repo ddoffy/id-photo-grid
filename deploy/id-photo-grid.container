@@ -1,0 +1,39 @@
+[Unit]
+Description=ID Photo Grid (FastAPI + Web UI)
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+Image=localhost/id-photo-grid:latest
+ContainerName=id-photo-grid
+# Bind localhost by default (for reverse proxy). Change to 0.0.0.0:8000:8000 to expose directly.
+PublishPort=127.0.0.1:8000:8000
+Environment=HOST=0.0.0.0
+Environment=PORT=8000
+Environment=WORKERS=2
+# Optional env file for GEMINI_API_KEY / GEMINI_MODEL / GEMINI_IMAGE_MODEL (rewritten by make service-install)
+EnvironmentFile=%h/.config/id-photo-grid/env
+
+# Isolation & hardening
+ReadOnly=true
+Tmpfs=/tmp:rw,noexec,nosuid,size=64m
+DropCapability=ALL
+NoNewPrivileges=true
+Memory=1g
+PidsLimit=128
+
+# Healthcheck (kill on failure so systemd restarts the container cleanly)
+HealthCmd=python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"
+HealthInterval=30s
+HealthTimeout=5s
+HealthRetries=3
+HealthStartPeriod=10s
+HealthOnFailure=kill
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=60
+
+[Install]
+WantedBy=default.target multi-user.target
